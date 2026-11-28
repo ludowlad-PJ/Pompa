@@ -29,28 +29,34 @@ table{width:100%;font-size:13px;border-collapse:collapse}td,th{padding:4px 2px;t
 </style></head><body><main id="v"></main><nav id="n"></nav>
 <script>
 const KEY='pompa-v1';
-let S=JSON.parse(localStorage.getItem(KEY)||'null')||{target:21,entries:[],settings:[]};
+const D={target:22,entries:[],settings:[],inst:{area:220,year:2025,levels:'parter + poddasze użytkowe',wall:'styropian 20 cm',roof:'wełna 20 cm',win:'trzyszybowe',vent:'planowana',ventDate:'',load:null,bufL:50,bufPos:'na powrocie',tankL:169,persons:3,pump1:3,pump2:2,bivot:-10,pc:0.69,pe:1.34,share:50,note:''}};
+function norm(o){o=o||{};const s=Object.assign({},D,o);s.inst=Object.assign({},D.inst,o.inst||{});return s}
+let S;try{S=norm(JSON.parse(localStorage.getItem(KEY)))}catch(e){S=norm(null)}
 let tab='wpis';
 const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
 const $=s=>document.querySelector(s);
 const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const f=v=>v==null||isNaN(v)?'–':(+v).toLocaleString('pl',{maximumFractionDigits:2});
 const num=id=>{const v=$('#'+id).value;return v===''?null:parseFloat(v.replace(',','.'))};
-const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const avg=(a,fn)=>{const v=a.map(fn).filter(x=>x!=null&&!isNaN(x));return v.length?v.reduce((p,c)=>p+c,0)/v.length:null};
+const sum=(a,fn)=>a.map(fn).filter(x=>x!=null&&!isNaN(x)).reduce((p,c)=>p+c,0);
 
 function setFor(date){return S.settings.filter(x=>x.date<=date).sort((a,b)=>b.date.localeCompare(a.date))[0]||null}
 
 function rows(){
-  const e=[...S.entries].sort((a,b)=>a.date.localeCompare(b.date)),r=[];
+  const e=[...S.entries].sort((a,b)=>a.date.localeCompare(b.date)),r=[],I=S.inst;
   for(let i=1;i<e.length;i++){
     const p=e[i-1],c=e[i],d=(new Date(c.date)-new Date(p.date))/864e5,kwh=c.meter-p.meter;
     if(d<=0||kwh<0)continue;
-    const pd=kwh/d,dt=S.target-c.tout;
-    r.push({date:c.date,d,kwh,pd,tout:c.tout,tin:c.tin,heat:c.heat,
-      cop:c.heat!=null&&kwh>0?c.heat/kwh:null,
-      k:c.tout!=null&&dt>2?pd/dt:null,set:setFor(c.date)});
+    const ko=kwh-(c.cwuEl||0),dt=S.target-c.tout;
+    const sh=I.share!=null?Math.min(1,Math.max(0,I.share/100)):null;
+    const cost=sh!=null&&I.pc!=null&&I.pe!=null?kwh*(sh*I.pc+(1-sh)*I.pe):null;
+    const flat=I.pe!=null?kwh*I.pe:null;
+    r.push({date:c.date,d,kwh,pd:kwh/d,tout:c.tout,tin:c.tin,heat:c.heat,dT:c.dT,hasCwu:c.cwuEl!=null,sh,cost,flat,
+      cop:c.heat!=null&&kwh>0?(c.heat+(c.cwuHeat||0))/kwh:null,
+      k:c.tout!=null&&dt>2&&ko>=0?(ko/d)/dt:null,set:setFor(c.date)});
   }
   return r;
 }
@@ -72,29 +78,33 @@ function chart(pts,fx,fy,scatter){
 }
 const fd=t=>new Date(t).toLocaleDateString('pl',{day:'numeric',month:'numeric'});
 const fr=v=>f(Math.round(v*10)/10);
+const fz=v=>v==null?'–':(+v).toLocaleString('pl',{minimumFractionDigits:2,maximumFractionDigits:2})+' zł';
 
 /* ---------- WPIS ---------- */
 function vWpis(){
   const l=[...S.entries].sort((a,b)=>b.date.localeCompare(a.date));
   return `<h2>Nowy wpis</h2><div class="c">
   <label>Data<input id="d" type="date" value="${today()}"></label>
-  <label>Stan podlicznika (kWh)<input id="m" type="number" step="any"></label>
-  <label>Średnia temp. zewnętrzna od poprzedniego wpisu (°C)<input id="to" type="number" step="any"></label>
-  <label>Średnia temp. w domu (°C)<input id="ti" type="number" step="any"></label>
-  <label>Ciepło wyprodukowane od poprzedniego wpisu (kWh, opcjonalnie)<input id="h" type="number" step="any"></label>
+  <label>Stan podlicznika (kWh)<input id="m" type="number" step="any" inputmode="decimal"></label>
+  <label>Średnia temp. zewnętrzna od poprzedniego wpisu (°C)<input id="to" type="number" step="any" inputmode="decimal"></label>
+  <label>Średnia temp. w domu (°C)<input id="ti" type="number" step="any" inputmode="decimal"></label>
+  <label>ΔT zasilanie–powrót odczytane z pompy (K, opcjonalnie)<input id="dt" type="number" step="any" inputmode="decimal"></label>
+  <label>Ciepło CO wyprodukowane od poprzedniego wpisu (kWh, opcjonalnie)<input id="h" type="number" step="any" inputmode="decimal"></label>
+  <label>Ciepło CWU wyprodukowane (kWh, opcjonalnie)<input id="hc" type="number" step="any" inputmode="decimal"></label>
+  <label>Prąd na CWU wg Comfort Cloud (kWh, opcjonalnie)<input id="ec" type="number" step="any" inputmode="decimal"></label>
   <label>Uwagi<input id="u"></label>
   <button onclick="addE()">Zapisz wpis</button></div>
-  <p class="mut">Najlepiej wpisywać o stałej porze, np. codziennie rano. Zużycie liczone jest z różnicy stanów podlicznika.</p>
-  <h2>Historia</h2>${l.map(e=>`<div class="c"><b>${e.date}</b> · licznik ${f(e.meter)} · zewn. ${f(e.tout)}° · dom ${f(e.tin)}°${e.heat!=null?' · ciepło '+f(e.heat):''}<br><span class="mut">${esc(e.note)}</span> <a onclick="delE('${e.id}')">usuń</a></div>`).join('')||'<p class="mut">Brak wpisów.</p>'}`;
+  <p class="mut">Najlepiej wpisywać codziennie o stałej porze (np. 14:00). Zużycie liczone jest z różnicy stanów podlicznika.</p>
+  <h2>Historia</h2>${l.map(e=>`<div class="c"><b>${e.date}</b> · licznik ${f(e.meter)} · zewn. ${f(e.tout)}° · dom ${f(e.tin)}°${e.dT!=null?' · ΔT '+f(e.dT):''}${e.heat!=null?' · ciepło CO '+f(e.heat):''}${e.cwuHeat!=null?' · ciepło CWU '+f(e.cwuHeat):''}${e.cwuEl!=null?' · prąd CWU '+f(e.cwuEl):''}<br><span class="mut">${esc(e.note)}</span> <a onclick="delE('${e.id}')">usuń</a></div>`).join('')||'<p class="mut">Brak wpisów.</p>'}`;
 }
 function addE(){
-  const e={id:uid(),date:$('#d').value,meter:num('m'),tout:num('to'),tin:num('ti'),heat:num('h'),note:$('#u').value};
+  const e={id:uid(),date:$('#d').value,meter:num('m'),tout:num('to'),tin:num('ti'),dT:num('dt'),heat:num('h'),cwuHeat:num('hc'),cwuEl:num('ec'),note:$('#u').value};
   if(!e.date||e.meter==null){alert('Podaj datę i stan podlicznika.');return}
   S.entries=S.entries.filter(x=>x.date!==e.date);S.entries.push(e);save();render();
 }
 function delE(id){if(confirm('Usunąć wpis?')){S.entries=S.entries.filter(x=>x.id!==id);save();render()}}
 
-/* ---------- USTAWIENIA ---------- */
+/* ---------- USTAWIENIA POMPY ---------- */
 function vUst(){
   const c=setFor(today())||{};
   const l=[...S.settings].sort((a,b)=>b.date.localeCompare(a.date));
@@ -102,14 +112,14 @@ function vUst(){
   <label>Obowiązuje od<input id="sd" type="date" value="${today()}"></label>
   <label>Tryb ogrzewania<select id="smode"><option>Krzywa grzewcza</option><option>Stała temp. wody</option></select></label>
   <div class="g">
-  <label>Zewn. niska (°C)<input id="slo" type="number" step="any" value="${c.lo??-15}"></label>
-  <label>Zasilanie przy niskiej (°C)<input id="sfl" type="number" step="any" value="${c.fl??''}"></label>
-  <label>Zewn. wysoka (°C)<input id="shi" type="number" step="any" value="${c.hi??15}"></label>
-  <label>Zasilanie przy wysokiej (°C)<input id="sfh" type="number" step="any" value="${c.fh??''}"></label>
-  <label>Ogrzewanie wył. powyżej (°C zewn.)<input id="soff" type="number" step="any" value="${c.off??''}"></label>
-  <label>Temp. CWU (°C)<input id="scwu" type="number" step="any" value="${c.cwu??''}"></label></div>
-  <label>Grzałka dodatkowa<select id="sbk"><option>nie wiem</option><option>tak</option><option>nie</option></select></label>
-  <label>Inne (tryb cichy, harmonogram, offset...)<input id="sn"></label>
+  <label>Zewn. niska (°C)<input id="slo" type="number" step="any" inputmode="decimal" value="${c.lo!=null?c.lo:-18}"></label>
+  <label>Zasilanie przy niskiej (°C)<input id="sfl" type="number" step="any" inputmode="decimal" value="${c.fl!=null?c.fl:33}"></label>
+  <label>Zewn. wysoka (°C)<input id="shi" type="number" step="any" inputmode="decimal" value="${c.hi!=null?c.hi:15}"></label>
+  <label>Zasilanie przy wysokiej (°C)<input id="sfh" type="number" step="any" inputmode="decimal" value="${c.fh!=null?c.fh:24}"></label>
+  <label>Ogrzewanie wył. powyżej (°C zewn.)<input id="soff" type="number" step="any" inputmode="decimal" value="${c.off!=null?c.off:''}"></label>
+  <label>Temp. CWU (°C)<input id="scwu" type="number" step="any" inputmode="decimal" value="${c.cwu!=null?c.cwu:50}"></label></div>
+  <label>Grzałka dodatkowa<select id="sbk"><option>tak</option><option>nie</option><option>nie wiem</option></select></label>
+  <label>Inne (harmonogram, offset, np. „montaż rekuperacji"...)<input id="sn"></label>
   <button onclick="addS()">Zapisz ustawienia</button></div>
   <h2>Historia ustawień</h2>${l.map(s=>`<div class="c"><b>od ${s.date}</b> · ${esc(s.mode)}<br>Krzywa: ${f(s.lo)}° → ${f(s.fl)}°, ${f(s.hi)}° → ${f(s.fh)}° · ogrz. wył. ${f(s.off)}° · CWU ${f(s.cwu)}° · grzałka: ${esc(s.bk)}<br><span class="mut">${esc(s.note)}</span> <a onclick="delS('${s.id}')">usuń</a></div>`).join('')||'<p class="mut">Brak zapisanych ustawień.</p>'}`;
 }
@@ -118,6 +128,32 @@ function addS(){
   save();render();
 }
 function delS(id){if(confirm('Usunąć?')){S.settings=S.settings.filter(x=>x.id!==id);save();render()}}
+
+/* ---------- DOM / INSTALACJA ---------- */
+function setI(k,v,t){S.inst[k]=t==='number'?(v===''?null:parseFloat(String(v).replace(',','.'))):v;save()}
+function fi(k,label,type){
+  type=type||'text';
+  return `<label>${label}<input type="${type}" ${type==='number'?'step="any" inputmode="decimal"':''} value="${esc(S.inst[k])}" onchange="setI('${k}',this.value,'${type}')"></label>`;
+}
+function vDom(){
+  const I=S.inst;
+  return `<h2>Dane instalacji</h2><p class="mut">Wpisujesz raz, zapisuje się automatycznie.</p>
+  <div class="c"><b>Taryfa G12w</b><br><br>
+  <div class="g">${fi('pc','Cena tania (zł/kWh)','number')}${fi('pe','Cena droga (zł/kWh)','number')}</div>
+  ${fi('share','Szacowany udział taniego prądu (%)','number')}
+  <p class="mut">Koszt na dobę jest orientacyjny: liczony ze stałego udziału taniego prądu.</p></div>
+  <div class="c"><b>Budynek</b><br><br>
+  <div class="g">${fi('area','Pow. ogrzewana (m²)','number')}${fi('year','Rok budowy','number')}</div>
+  ${fi('levels','Kondygnacje')}${fi('wall','Ściany')}${fi('roof','Dach')}${fi('win','Okna')}
+  <label>Rekuperacja<select onchange="setI('vent',this.value)">${['planowana','zamontowana','brak'].map(o=>`<option${I.vent===o?' selected':''}>${o}</option>`).join('')}</select></label>
+  ${fi('ventDate','Data montażu rekuperacji','date')}
+  ${fi('load','Projektowe zapotrzebowanie na ciepło (kW, jeśli znasz)','number')}</div>
+  <div class="c"><b>Hydraulika</b><br><br>
+  <p class="mut">Podłogówka w całym domu, bez termostatów i zaworów stref.</p>
+  <div class="g">${fi('bufL','Bufor (l)','number')}${fi('bufPos','Położenie bufora')}${fi('tankL','CWU użytkowa (l)','number')}${fi('persons','Liczba osób','number')}${fi('pump1','Pompa poddasze – bieg','number')}${fi('pump2','Pompa parter – bieg','number')}</div>
+  ${fi('bivot','Punkt biwalentny (°C)','number')}
+  ${fi('note','Uwagi')}</div>`;
+}
 
 /* ---------- ANALIZA ---------- */
 function periods(r){
@@ -129,16 +165,21 @@ function periods(r){
   return g.map(p=>({...p,pd:avg(p.rows,x=>x.pd),tout:avg(p.rows,x=>x.tout),tin:avg(p.rows,x=>x.tin),k:avg(p.rows,x=>x.k),cop:avg(p.rows,x=>x.cop),n:p.rows.length}));
 }
 function tips(r){
-  const t=[];
+  const t=[],I=S.inst;
   if(r.length<7){t.push('Zbierz co najmniej 7 wpisów (najlepiej codziennych) – dopiero wtedy podpowiedzi mają sens.');return t}
   const l=r.slice(-7),tin=avg(l,x=>x.tin),tout=avg(l,x=>x.tout),cop=avg(l,x=>x.cop),cur=setFor(today());
   if(tin!=null){
     const df=tin-S.target;
-    if(df>1)t.push(`Średnia temp. w domu (${fr(tin)}°C) jest o ${fr(df)}°C wyższa od zadanej. Obniż zasilanie na krzywej o 1–2°C (oba punkty) i obserwuj 5–7 dni. Niższa temperatura wody zwykle poprawia COP.`);
-    else if(df<-0.7)t.push(`W domu jest chłodniej (${fr(tin)}°C) niż zadane ${S.target}°C. Podnieś zasilanie o 1–2°C, najlepiej przy punkcie zewn. zbliżonym do ostatnich dni (śr. ${fr(tout)}°C). Sprawdź też zawory i grzejniki.`);
+    if(df>1)t.push(`Średnia temp. w domu (${fr(tin)}°C) jest o ${fr(df)}°C wyższa od zadanej. Obniż zasilanie na krzywej o 1–2°C (oba punkty) i obserwuj 5–7 dni. Niższa temperatura wody poprawia COP.`);
+    else if(df<-0.7)t.push(`W domu jest chłodniej (${fr(tin)}°C) niż zadane ${S.target}°C. Podnieś zasilanie o 1–2°C, najlepiej przy punkcie zewn. zbliżonym do ostatnich dni (śr. ${fr(tout)}°C).`);
     else t.push(`Komfort jest w normie (${fr(tin)}°C). Możesz spróbować obniżyć zasilanie o 1°C i sprawdzić, czy temperatura się utrzyma.`);
   }
+  const dm=avg(l,x=>x.dT);
+  if(dm==null)t.push('Wpisuj odczytywaną z pompy różnicę temperatur zasilanie–powrót (ΔT). Dla podłogówki cel to ok. 5 K, a to pokaże, czy przepływ jest dobry.');
+  else if(dm<3.5)t.push(`ΔT zasilanie–powrót to ok. ${fr(dm)} K – mała, czyli przepływ jest raczej za duży (pompy na biegach ${I.pump1!=null?I.pump1:'?'}/${I.pump2!=null?I.pump2:'?'}). Spróbuj obniżyć bieg jednej pompy albo zapytaj instalatora o ograniczenie przepływu w pompie ciepła.`);
+  else if(dm>7)t.push(`ΔT zasilanie–powrót to ok. ${fr(dm)} K – duża, czyli przepływ jest raczej za mały. Spróbuj podnieść bieg pompy obiegowej (obecnie ${I.pump1!=null?I.pump1:'?'}/${I.pump2!=null?I.pump2:'?'}).`);
   if(cop!=null&&cop<2.5&&tout>2)t.push(`COP z ostatnich 7 dni to ${fr(cop)} przy ${fr(tout)}°C na zewnątrz – to niskie. Sprawdź zbyt wysokie zasilanie, częste CWU i pracę grzałki.`);
+  if(I.pc==null||I.pe==null)t.push('Wpisz ceny G12w w zakładce Dom, a aplikacja policzy orientacyjny koszt zużycia.');
   const g=periods(r).filter(p=>p.n>=3&&p.k!=null);
   if(g.length>=2){
     const a=g[g.length-2],b=g[g.length-1],ch=(b.k-a.k)/a.k*100;
@@ -146,44 +187,56 @@ function tips(r){
     else if(ch>5)t.push(`Ostatnia zmiana ustawień zwiększyła zużycie na °C o ok. ${fr(ch)}%. Rozważ powrót do poprzednich nastaw.`);
   }
   if(cur){
-    if(cur.fl>=48)t.push(`Zasilanie przy niskiej temp. zewn. wynosi ${cur.fl}°C – to dużo. Jeśli masz ogrzewanie podłogowe lub duże grzejniki, spróbuj niżej.`);
-    if(cur.bk==='tak')t.push('Grzałka dodatkowa jest włączona – sprawdź, czy punkt biwalentny jest nisko (ok. −7…−10°C). Grzałka to COP = 1.');
+    if(cur.fl>=40)t.push(`Zasilanie przy niskiej temp. zewn. wynosi ${cur.fl}°C. Dla podłogówki w domu z 2025 r. zwykle wystarcza mniej (ok. 30–35°C) – spróbuj obniżać o 1–2°C.`);
+    if(cur.off==null||cur.off>16)t.push('Nie znam temperatury wyłączenia ogrzewania (lub jest wysoka). Bez termostatów dom z dobrą izolacją łatwo się przegrzewa wiosną i jesienią – rozważ wyłączanie ogrzewania przy ok. 12–15°C średniej zewn.');
+    if(cur.bk==='tak'&&(I.bivot==null||I.bivot>-5))t.push('Grzałka dodatkowa jest dopuszczona, a punkt biwalentny nie jest niski lub nieznany. Grzałka ma COP = 1, więc ustaw punkt biwalentny nisko (ok. −7…−10°C) i wpisz go w zakładce Dom.');
+    if(cur.cwu>=52)t.push(`CWU ustawione na ${cur.cwu}°C. Dla zbiornika 169 l zwykle wystarcza 48–50°C.`);
   }
-  t.push('Zmieniaj naraz jedno ustawienie i odczekaj kilka dni – inaczej nie wiadomo, co zadziałało. To są wskazówki orientacyjne, nie zamiennik instalatora.');
+  if(l.every(x=>!x.hasCwu))t.push('Podlicznik liczy ogrzewanie i CWU razem. Wpisuj prąd na CWU z Comfort Cloud (pole we Wpisie), a analiza ogrzewania będzie dokładniejsza.');
+  if(I.vent==='planowana')t.push('Po montażu rekuperacji zmień ją w zakładce Dom na „zamontowana", wpisz datę i dodaj w zakładce Pompa wpis z notatką „montaż rekuperacji". Wtedy analiza rozdzieli okresy przed i po.');
+  t.push('Bez termostatów reguluje tylko krzywa grzewcza, a podłoga reaguje wolno. Zmieniaj jedno ustawienie naraz i odczekaj 3–5 dni. To wskazówki orientacyjne, nie zamiennik instalatora.');
   return t;
 }
 function vAn(){
-  const r=rows();
+  const r=rows(),I=S.inst;
   if(!r.length)return '<h2>Analiza</h2><div class="c">Dodaj co najmniej dwa wpisy ze stanem podlicznika.</div>';
   const l=r.slice(-7);
-  const pd=avg(l,x=>x.pd),to=avg(l,x=>x.tout),ti=avg(l,x=>x.tin),cop=avg(l,x=>x.cop);
+  const pd=avg(l,x=>x.pd),to=avg(l,x=>x.tout),ti=avg(l,x=>x.tin),cop=avg(l,x=>x.cop),dm=avg(l,x=>x.dT);
+  const m2=pd!=null&&I.area?pd*1000/I.area:null;
+  const lc=l.filter(x=>x.cost!=null);
+  const days=sum(lc,x=>x.d),cd=days?sum(lc,x=>x.cost)/days:null;
   const pts=r.filter(x=>x.tout!=null);
   const cp=r.filter(x=>x.cop!=null).map(x=>[Date.parse(x.date),x.cop]);
+  const cc=r.filter(x=>x.cost!=null).map(x=>[Date.parse(x.date),x.cost/x.d]);
   const per=periods(r);
   return `<h2>Ostatnie 7 wpisów</h2><div class="g">
   <div class="c k"><span class="mut">Zużycie / dobę</span><b>${fr(pd)} kWh</b></div>
+  <div class="c k"><span class="mut">Na m² / dobę</span><b>${m2==null?'–':fr(m2)} Wh</b></div>
   <div class="c k"><span class="mut">Śr. temp. zewn.</span><b>${fr(to)} °C</b></div>
   <div class="c k"><span class="mut">Śr. temp. w domu</span><b>${fr(ti)} °C</b></div>
-  <div class="c k"><span class="mut">COP</span><b>${cop==null?'–':fr(cop)}</b></div></div>
+  <div class="c k"><span class="mut">COP (CO+CWU)</span><b>${cop==null?'–':fr(cop)}</b></div>
+  <div class="c k"><span class="mut">ΔT zasil.–powrót</span><b>${dm==null?'–':fr(dm)+' K'}</b></div>
+  <div class="c k"><span class="mut">Koszt / dobę (szac.)</span><b>${fz(cd)}</b></div></div>
   <h2>Podpowiedzi</h2><div class="c">${tips(r).map(x=>`<div class="tip">${x}</div>`).join('')}</div>
   <h2>Zużycie na dobę (kWh)</h2><div class="c">${chart(r.map(x=>[Date.parse(x.date),x.pd]),fd,fr)}</div>
+  ${cc.length>1?`<h2>Koszt na dobę (zł, szac.)</h2><div class="c">${chart(cc,fd,fr)}</div>`:''}
   <h2>Zużycie a temp. zewnętrzna</h2><div class="c">${chart(pts.map(x=>[x.tout,x.pd]),fr,fr,true)}<p class="mut">Oś X: °C zewn., oś Y: kWh/dobę.</p></div>
   ${cp.length>1?`<h2>COP w czasie</h2><div class="c">${chart(cp,fd,fr)}</div>`:''}
   <h2>Okresy ustawień</h2><div class="c"><table><tr><th>Od</th><th>Dni</th><th>kWh/d</th><th>Zewn.</th><th>Dom</th><th>kWh/°C·d</th></tr>
   ${per.map(p=>`<tr><td>${p.rows[0].date.slice(5)}</td><td>${p.n}</td><td>${fr(p.pd)}</td><td>${fr(p.tout)}</td><td>${fr(p.tin)}</td><td>${p.k==null?'–':f(Math.round(p.k*100)/100)}</td></tr>`).join('')}</table>
-  <p class="mut">kWh/°C·d = zużycie na dobę przy 1°C różnicy między temp. zadaną a zewnętrzną. Im mniej, tym efektywniej – porównuje okresy przy różnej pogodzie.</p></div>`;
+  <p class="mut">kWh/°C·d = zużycie ogrzewania na dobę przy 1°C różnicy między temp. zadaną a zewnętrzną (bez CWU, jeśli wpisujesz prąd na CWU). Im mniej, tym efektywniej.</p></div>`;
 }
 
 /* ---------- DANE ---------- */
 function vDane(){
-  return `<h2>Ustawienia</h2><div class="c"><label>Temperatura zadana w domu (°C)<input id="tg" type="number" step="any" value="${S.target}" onchange="S.target=parseFloat(this.value.replace(',','.'))||21;save()"></label></div>
+  return `<h2>Ustawienia</h2><div class="c"><label>Temperatura zadana w domu (°C)<input id="tg" type="number" step="any" inputmode="decimal" value="${S.target}" onchange="S.target=parseFloat(this.value.replace(',','.'))||22;save()"></label></div>
   <h2>Kopia zapasowa</h2><div class="c"><textarea id="bk" rows="5">${esc(JSON.stringify(S))}</textarea>
   <button class="s" onclick="navigator.clipboard.writeText($('#bk').value)">Kopiuj dane</button>
-  <button onclick="try{S=JSON.parse($('#bk').value);save();alert('Wczytano');render()}catch(e){alert('Błędne dane')}">Wczytaj z pola powyżej</button></div>
+  <button onclick="try{S=norm(JSON.parse($('#bk').value));save();alert('Wczytano');render()}catch(e){alert('Błędne dane')}">Wczytaj z pola powyżej</button></div>
   <p class="mut">Skopiuj dane i wklej np. do Notatek. Dane są tylko na tym telefonie.</p>`;
 }
 
-const tabs={wpis:['Wpis',vWpis],ust:['Pompa',vUst],an:['Analiza',vAn],dane:['Dane',vDane]};
+const tabs={wpis:['Wpis',vWpis],ust:['Pompa',vUst],dom:['Dom',vDom],an:['Analiza',vAn],dane:['Dane',vDane]};
 function render(){
   $('#n').innerHTML=Object.entries(tabs).map(([k,v])=>`<div class="${k===tab?'on':''}" onclick="tab='${k}';render();scrollTo(0,0)">${v[0]}</div>`).join('');
   $('#v').innerHTML=tabs[tab][1]();
